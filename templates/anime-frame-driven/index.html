@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+  html,body{margin:0;width:1280px;height:720px;background:#FBFAF7;overflow:hidden;
+    font-family:-apple-system,sans-serif}
+  #stage{position:relative;width:1280px;height:720px}
+  .box{position:absolute;width:90px;height:90px;border-radius:16px;background:#C7421A;
+    top:300px;left:120px;opacity:0}
+  .dot{position:absolute;width:18px;height:18px;border-radius:50%;background:#14110E;
+    top:200px;left:120px;opacity:0}
+  svg{position:absolute;top:420px;left:120px}
+  path{fill:none;stroke:#C7421A;stroke-width:4}
+</style></head>
+<body>
+<div id="stage">
+  <div class="box" id="b0"></div>
+  <div class="box" id="b1"></div>
+  <div class="box" id="b2"></div>
+  <div class="box" id="b3"></div>
+  <div class="dot"></div>
+  <svg width="1000" height="120"><path id="line" d="M0,60 C250,0 500,120 1000,60"/></svg>
+</div>
+<script src="../../vendor/anime.umd.min.js"></script>
+<script>
+const FPS=30, DURATION=6;
+const A = window.anime;                       // UMD global
+const { createTimeline, stagger, svg } = A;
+
+// build a NON-autoplay timeline -> we drive it by seek() for deterministic frames
+const tl = createTimeline({ autoplay:false });
+tl.add('.box', {
+    opacity:[0,1],
+    translateY:[40,0],
+    scale:[0.7,1],
+    duration:700,
+    ease:'out(3)',
+    delay: stagger(180),                       // staggered entrance (one-per-beat)
+  }, 300)
+  .add('.dot', { opacity:[0,1], translateX:[0,860], duration:1600, ease:'inOutQuad' }, 1400)
+  .add(svg.createDrawable('#line'), { draw:['0 0','0 1'], duration:1400, ease:'inOut(3)' }, 1600);
+
+const totalMs = tl.duration;                   // anime reports timeline length
+
+// ---- frame-driven hooks the render pipeline expects ----
+window.__duration = DURATION;
+window.__ready = true;
+window.__setTime = function(frame, fps){
+  const t = (frame/(fps||FPS)) * 1000;         // ms
+  tl.seek(Math.min(t, totalMs));               // EXACT seek == reproducible frame
+};
+
+// preview only when ?preview=1 (otherwise stay at frame 0 for render)
+if(/[?&]preview/.test(location.search)){ tl.play(); }
+else { window.__setTime(0, FPS); }
+
+console.log('anime timeline duration(ms)=', totalMs);
+</script>
+</body></html>

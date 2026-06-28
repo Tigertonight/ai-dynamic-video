@@ -1,0 +1,205 @@
+<!doctype html>
+<!--
+  render-html-starter/index.html
+  ==============================
+  Minimal deterministic HTML composition skeleton for the ai-dynamic-video render pipeline.
+
+  KEY CONTRACT with render-frames.mjs:
+    window.__setTime(frame, fps)   <- REQUIRED: set animation to exact frame. No real-time.
+    window.__duration              <- REQUIRED: total duration in seconds
+    window.__ready                 <- OPTIONAL: true / Promise, resolved when all assets loaded
+
+  Rules:
+  - ALL animation must derive from (frame / fps). No Date.now(). No requestAnimationFrame loops.
+  - Every CSS value is computed from the current frame in __setTime.
+  - The renderer calls __setTime(0) then screenshots each frame.
+  - Preview in browser: open normally (the previewLoop below drives frames at FPS).
+
+  See references/motion-physics-and-timing.md for the full easing/stagger/duration token system.
+-->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>My Promo</title>
+  <style>
+    /* ========================================================
+       DESIGN TOKENS — copy from references/motion-physics-and-timing.md §10
+       ======================================================== */
+    :root {
+      /* colors */
+      --bg: #0d0d0f;
+      --surface: #1a1a22;
+      --accent: #ff2e4d;
+      --text: #ffffff;
+      --text-secondary: rgba(255,255,255,0.55);
+
+      /* radius / spacing */
+      --radius: 16px;
+      --gap: 24px;
+    }
+
+    html, body {
+      margin: 0; padding: 0;
+      width: 1920px; height: 1080px; /* ← must match --width/--height passed to render-frames.mjs */
+      overflow: hidden;
+      background: var(--bg);
+      font-family: -apple-system, "Helvetica Neue", Roboto, sans-serif;
+      color: var(--text);
+    }
+
+    #stage { position: relative; width: 1920px; height: 1080px; }
+
+    /* ========================================================
+       SCENE LAYERS — add your actual scene elements here.
+       Each element is positioned absolutely; __setTime sets their
+       transforms/opacity/clip-path from frame number.
+       ======================================================== */
+    .scene { position: absolute; inset: 0; }
+
+    /* Example: hero headline */
+    #hero-title {
+      position: absolute;
+      left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 96px; font-weight: 700; letter-spacing: -2px;
+      opacity: 0;  /* animated by __setTime */
+    }
+
+    /* Example: product card */
+    #product-card {
+      position: absolute;
+      left: 760px; top: 390px;
+      width: 400px; height: 240px;
+      background: var(--surface);
+      border-radius: var(--radius);
+      box-shadow: 0 40px 120px rgba(0,0,0,.6);
+      opacity: 0;
+      transform: scale(0.9);
+    }
+  </style>
+</head>
+<body>
+<div id="stage">
+  <div class="scene">
+    <div id="hero-title">Your Product Name</div>
+    <div id="product-card"></div>
+    <!-- add more elements here -->
+  </div>
+</div>
+
+<script>
+// ============================================================
+// EASING SOLVER (shared with scripts/bezier.js — same curves)
+// ============================================================
+(function(g){
+  function cb(x1,y1,x2,y2){
+    const A=(a,b)=>1-3*b+3*a,B=(a,b)=>3*b-6*a,C=a=>3*a;
+    const calc=(t,a,b)=>((A(a,b)*t+B(a,b))*t+C(a))*t;
+    const slp=(t,a,b)=>3*A(a,b)*t*t+2*B(a,b)*t+C(a);
+    return x=>{
+      if(x<=0)return 0; if(x>=1)return 1;
+      let g=x; for(let i=0;i<6;i++){const s=slp(g,x1,x2);if(s<1e-3)break;g-=(calc(g,x1,x2)-x)/s;}
+      return calc(g,y1,y2);
+    };
+  }
+  // Token library — mirrors motion-physics-and-timing.md §1
+  g.EASE = {
+    out:        cb(0.16,1,0.30,1),   // expo.out — default entrance
+    outStrong:  cb(0.22,1,0.36,1),
+    in:         cb(0.55,0,1,0.45),   // expo.in — exit
+    inOut:      cb(0.65,0,0.35,1),   // power3.inOut — transition/camera
+    inOutQuart: cb(0.76,0,0.24,1),
+    back:       cb(0.34,1.56,0.64,1),// back.out — pop/emphasis
+    linear:     t=>t,
+  };
+  g.STAGGER = { tight:0.04, base:0.06, loose:0.10, scene:0.15 }; // in seconds
+  g.DUR     = { micro:0.2, ui:0.55, card:0.75, scene:1.0, camera:1.5, hold:2.0 };
+})(window);
+
+// Clamp + interpolate with easing. f in frames, f0/f1 in frames, v0/v1 in any unit.
+function interp(f, f0, f1, v0, v1, ease) {
+  ease = ease || EASE.out;
+  const t = Math.min(1, Math.max(0, (f - f0) / Math.max(1, f1 - f0)));
+  return v0 + (v1 - v0) * ease(t);
+}
+function lerp(a,b,t){ return a + (b-a)*t; }
+
+// ============================================================
+// COMPOSITION SETTINGS
+// ============================================================
+const FPS      = 30;
+const DURATION = 10;  // seconds ← SET THIS
+
+window.__duration = DURATION;
+window.__ready    = true;  // no async assets to wait for (set to a Promise if you have images/fonts)
+
+// ============================================================
+// THE ANIMATION DEFINITION
+//
+// Rule: compute ALL visual state from (frame, fps). No side effects.
+// Every element's transform/opacity/clip-path is a pure function of frame.
+//
+// Timing guide (at 30fps, 1 frame = 33ms):
+//   frame 0..18  = 0..0.6s  (title entrance — EASE.out)
+//   frame 15..45 = 0.5..1.5s (card pop — EASE.back)
+//   frame 90..   = 3s+       (main content, hero hold)
+//   frame 270..  = 9s+       (outro)
+//
+// Stagger: each item in a list starts 0.06 * fps = ~2 frames after the previous.
+// ============================================================
+window.__setTime = function(frame, fps) {
+  fps = fps || FPS;
+
+  // ── Hero title ────────────────────────────────────────────
+  // Enters: opacity 0→1 + y 32→0, frames 0..18, EASE.out
+  const titleOpacity = interp(frame, 0, 18, 0, 1, EASE.out);
+  const titleY       = interp(frame, 0, 18, 32, 0, EASE.out);
+  // micro drift: "handheld" camera life so static holds aren't dead
+  const drift        = Math.sin(frame / 55) * 2;
+  const title = document.getElementById("hero-title");
+  title.style.opacity   = titleOpacity;
+  title.style.transform = `translate(-50%, calc(-50% + ${titleY + drift}px))`;
+
+  // ── Product card ──────────────────────────────────────────
+  // Enters with back-ease pop: opacity 0→1 + scale 0.85→1, frames 15..45
+  const cardOpacity = interp(frame, 15, 33, 0, 1, EASE.out);
+  const cardScale   = interp(frame, 15, 45, 0.85, 1, EASE.back);
+  // subtle breathe on held state (±1%): makes static frame feel alive
+  const breathe     = 1 + Math.sin(frame / 50) * 0.008;
+  const card = document.getElementById("product-card");
+  card.style.opacity   = cardOpacity;
+  card.style.transform = `scale(${cardScale * breathe})`;
+
+  // ── ADD YOUR ELEMENTS BELOW ───────────────────────────────
+  // Pattern:
+  //   const el = document.getElementById("my-el");
+  //   const p  = interp(frame, startFrame, endFrame, 0, 1, EASE.out); // 0..1
+  //   el.style.opacity   = p;
+  //   el.style.transform = `translateY(${interp(frame, startFrame, endFrame, 24, 0, EASE.out)}px)`;
+  //
+  // Stagger: for an array of elements, add i * (STAGGER.base * fps) to startFrame.
+  //   elements.forEach((el, i) => {
+  //     const delay = i * Math.round(STAGGER.base * fps);
+  //     const p = interp(frame, start + delay, start + delay + 18, 0, 1, EASE.out);
+  //     el.style.opacity = p;
+  //   });
+};
+
+// ============================================================
+// PREVIEW LOOP (browser-only, NOT used during render)
+// render-frames.mjs calls __setTime directly and screenshots.
+// ============================================================
+if (typeof window !== "undefined" && !window.__renderMode) {
+  let startTime = null;
+  function loop(ts) {
+    if (!startTime) startTime = ts;
+    const elapsed = (ts - startTime) / 1000;
+    const frame   = Math.min(Math.floor(elapsed * FPS), Math.round(DURATION * FPS));
+    window.__setTime(frame, FPS);
+    if (elapsed < DURATION) requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

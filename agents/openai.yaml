@@ -1,0 +1,4 @@
+interface:
+  display_name: "AI Dynamic Video"
+  short_description: "Script-led AI promo video workflow"
+  default_prompt: "Use $ai-dynamic-video to turn this product script into a video-ready element blueprint and motion plan."
